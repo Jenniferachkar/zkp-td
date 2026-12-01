@@ -1,1 +1,1 @@
-"""TD Zero-Knowledge Proofs : authentification sans mot de passe."""
+"""ZKP TD: passwordless login with a zero-knowledge proof."""

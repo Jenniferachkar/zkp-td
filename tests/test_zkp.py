@@ -1,6 +1,6 @@
-"""Tests des propriétés : complétude, soundness, zero-knowledge, preuve de connaissance.
+"""Tests for the properties: completeness, soundness, zero-knowledge, proof of knowledge.
 
-Lancer depuis le dossier du TD :  python -m unittest -v
+Run from the TD folder:  python -m unittest -v
 """
 import unittest
 
@@ -10,8 +10,8 @@ from zkp.numtheory import is_probable_prime, units
 
 class TestNumTheory(unittest.TestCase):
     def test_primality(self):
-        self.assertTrue(is_probable_prime(2**127 - 1))       # premier de Mersenne
-        self.assertFalse(is_probable_prime(561))              # nombre de Carmichael
+        self.assertTrue(is_probable_prime(2**127 - 1))       # Mersenne prime
+        self.assertFalse(is_probable_prime(561))              # Carmichael number
         self.assertFalse(is_probable_prime((2**61 - 1) * (2**31 - 1)))
 
 
@@ -28,7 +28,7 @@ class TestQR(unittest.TestCase):
     def test_soundness_cheater_rejected(self):
         wins = sum(qr.run_protocol(qr.CheatingProver(self.pk), qr.HonestVerifier(self.pk), 20)[0]
                    for _ in range(200))
-        self.assertEqual(wins, 0)  # proba d'un faux positif : 200 * 2^-20
+        self.assertEqual(wins, 0)  # false positive prob: 200 * 2^-20
 
     def test_soundness_one_round_is_half(self):
         n = 4000
@@ -37,7 +37,7 @@ class TestQR(unittest.TestCase):
         self.assertAlmostEqual(wins / n, 0.5, delta=0.05)
 
     def test_zero_commitment_trick_rejected(self):
-        # s = z = 0 vérifie z^2 = s*y^(1-b) pour tout b : doit être refusé
+        # s = z = 0 satisfies z^2 = s*y^(1-b) for any b, must be rejected
         self.assertFalse(qr.check_round(self.pk, 0, 0, 0))
         self.assertFalse(qr.check_round(self.pk, 0, 1, 0))
 
@@ -51,9 +51,9 @@ class TestQR(unittest.TestCase):
             self.assertTrue(qr.check_round(self.pk, s, b, z))
 
     def test_simulator_exact_distribution_small_modulus(self):
-        # Zero-knowledge PARFAIT : pour chaque b, l'application z -> (s, b, z) est
-        # une bijection de Z_N^* vers les transcripts valides, donc réel et simulé
-        # sont tous deux uniformes sur le MÊME ensemble de 2*phi(N) transcripts.
+        # PERFECT zero-knowledge: for each b, the map z -> (s, b, z) is a bijection
+        # from Z_N^* to the valid transcripts, so real and simulated are both
+        # uniform over the SAME set of 2*phi(N) transcripts.
         pk = qr.PublicKey(77, pow(9, 2, 77))
         U = units(77)
         real_support = {(r * r % 77, b, r if b else r * 9 % 77) for r in U for b in (0, 1)}
@@ -100,7 +100,7 @@ class TestColoring(unittest.TestCase):
         acc = sum(coloring.run_coloring(coloring.ColoringProver(n, e, [0, 1, 2, 2]),
                                         coloring.ColoringVerifier(n, e), 100)
                   for _ in range(200))
-        self.assertEqual(acc, 0)  # (5/6)^100 ≈ 1e-8 par essai
+        self.assertEqual(acc, 0)  # (5/6)^100 ~ 1e-8 per try
 
     def test_simulator_valid(self):
         n, e = coloring.petersen()

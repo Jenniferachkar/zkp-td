@@ -1,173 +1,180 @@
-# TD ZKP : authentification sans mot de passe par preuve à divulgation nulle
+# ZKP TD – Passwordless login with a zero-knowledge proof
 
-Implémentation en Python (bibliothèque standard uniquement) de la preuve
-zero-knowledge des **résidus quadratiques** vue en cours (Lecture 1, slides 18-52),
-appliquée à un cas concret : **se connecter à sa banque sans jamais envoyer de mot de passe**.
-En bonus, la ZKP de **3-coloration de graphe** (slides 54-61), qui montre que tout NP a une ZKP.
+For this TD we had to implement a zero-knowledge proof, and the theme was up to us.
+I went with **logging in to a bank without ever sending a password**, using the
+quadratic residuosity ZKP from lecture 1 (slides 18-52). As a bonus I also did the
+graph 3-coloring ZKP (slides 54-61), since that's the one that shows all of NP has ZK proofs.
 
-```
-python demo.py              # scénario complet + expériences chiffrées
-python -m unittest -v       # 15 tests des propriétés
-```
-
-Python 3.10 ou plus récent, aucune dépendance.
-
-## 1. Le problème
-
-Avec un mot de passe, Alice envoie son secret au serveur. Si la base de la banque fuit,
-ou si quelqu'un écoute, le secret est volé (slide 51).
-
-Avec une ZKP (Fiat-Shamir 1986, slide 52), Alice **prouve qu'elle connaît un secret sans le révéler** :
-
-| | Alice (prouveur) | Banque (vérifieur) |
-|---|---|---|
-| Inscription | tire `x` au hasard, calcule `y = x² mod N` | stocke **uniquement** `(N, y)` |
-| Connexion | prouve en ZK qu'elle connaît une racine carrée de `y` | accepte ou refuse |
-
-Retrouver `x` à partir de `(N, y)` est aussi dur que factoriser `N` (slide 7) :
-une fuite de la base ne donne rien. N fait 1024 bits dans la démo.
-
-## 2. Le protocole (un tour)
+Everything is in Python with only the standard library, so there's nothing to install.
 
 ```
-Alice                                     Banque
-r ← Z_N* au hasard
-s = r² mod N          ── s ──────────────►
-                      ◄────────────── b ──  b ← {0,1} au hasard
-z = r      si b = 1
-z = r·x    si b = 0   ── z ──────────────►
-                                            accepte ssi  z² = s · y^(1-b)  mod N
-                                            (et s, z ∈ Z_N*)
+python demo.py            # runs the whole scenario + the experiments
+python -m unittest -v     # 15 tests
 ```
 
-L'idée (slide 21) : Alice pourrait donner **deux** réponses, `r` et `r·x`. Les deux ensemble
-révèlent `x = (r·x)/r` ; une seule ne révèle rien. La banque choisit laquelle elle veut,
-et la répétition sur `k` tours la convainc.
+(needs Python 3.10+)
 
-## 3. Organisation du code
+## The idea
 
-| Fichier | Contenu |
-|---|---|
-| [zkp/numtheory.py](zkp/numtheory.py) | Miller-Rabin, génération de premiers, tirage dans Z_N* |
-| [zkp/qr.py](zkp/qr.py) | protocole QR : prouveur honnête, tricheur, rejeu, vérifieur honnête et malhonnête, simulateurs, extracteur, Fiat-Shamir |
-| [zkp/coloring.py](zkp/coloring.py) | bonus 3-coloration : engagements SHA-256, prouveur, vérifieur, simulateur |
-| [demo.py](demo.py) | le scénario Alice / Eve / banque et toutes les mesures |
-| [tests/test_zkp.py](tests/test_zkp.py) | tests unitaires des propriétés |
+With a normal password, Alice sends her secret to the server every time she logs in.
+If someone listens, or if the bank's database leaks, the secret is gone (slide 51).
 
-## 4. Les propriétés du cours, vérifiées par le code
+With a ZKP (the Fiat-Shamir identification idea from slide 52), Alice proves she
+**knows** a secret without showing it:
 
-Les chiffres ci-dessous viennent d'une exécution de `demo.py` (ils varient un peu à chaque fois, c'est aléatoire).
+- **Sign up:** Alice picks a random `x` and computes `y = x² mod N`. The bank only stores `(N, y)`.
+- **Login:** Alice proves in zero-knowledge that she knows a square root of `y`.
 
-### Complétude : si Alice connaît x, elle est toujours acceptée
+Getting `x` back from `(N, y)` is as hard as factoring `N` (slide 7), so even if the
+bank's database leaks, nobody can log in as Alice. In the demo `N` is 1024 bits.
 
-`z² = (r·x)² = r²·x² = s·y` pour `b = 0`, et `z² = r² = s` pour `b = 1`.
-**Mesuré : 50 connexions sur 50 acceptées.**
+## The protocol (one round)
 
-### Soundness : sans x, Eve est démasquée
+```
+Alice                                   Bank
+picks random r in Z_N*
+s = r² mod N         ---- s ---->
+                     <--- b ----        flips a coin b in {0,1}
+z = r    if b = 1
+z = r·x  if b = 0    ---- z ---->
+                                        accepts if z² = s · y^(1-b) mod N
+                                        (and s, z are in Z_N*)
+```
 
-La meilleure stratégie d'Eve ([`CheatingProver`](zkp/qr.py)) est de parier sur le défi avant
-de s'engager : si elle parie `b = 0`, elle envoie `s = r²/y` et répond `z = r`. Elle gagne
-un tour avec probabilité exactement 1/2, donc `k` tours avec probabilité `2^-k`.
+The way I understand it (slide 21): Alice *could* give both answers `r` and `r·x`, but
+both together would reveal `x = (r·x)/r`. One answer alone reveals nothing. The bank
+picks which one it wants, and after `k` rounds it's convinced.
 
-| tours k | succès d'Eve mesuré (4000 essais) | théorie 2^-k |
+## Files
+
+- `zkp/numtheory.py` – Miller-Rabin, random primes, random elements of Z_N*
+- `zkp/qr.py` – the main protocol: honest prover, cheating prover, replay attacker, honest and cheating verifier, simulators, extractor, Fiat-Shamir
+- `zkp/coloring.py` – bonus 3-coloring with SHA-256 commitments
+- `demo.py` – the Alice / Eve / bank scenario with all the measurements
+- `tests/test_zkp.py` – unit tests
+
+## Checking the properties from the lecture
+
+The numbers below come from one run of `demo.py`. They change a bit each time since everything is random.
+
+### Completeness
+
+If Alice really knows `x` she always gets in: for `b = 0`, `z² = r²x² = s·y`, and for `b = 1`, `z² = r² = s`.
+
+Result: **50/50 logins accepted.**
+
+### Soundness
+
+Eve doesn't know `x`. The best she can do (`CheatingProver`) is guess the challenge before
+committing. If she guesses `b = 0` she sends `s = r²/y` and answers `z = r`. That works
+half the time, so after `k` rounds she gets in with probability `2^-k`.
+
+| rounds k | Eve's measured success (4000 tries) | 2^-k |
 |---:|---:|---:|
-| 1 | 0.5070 | 0.5000 |
-| 2 | 0.2352 | 0.2500 |
-| 3 | 0.1220 | 0.1250 |
-| 5 | 0.0312 | 0.0312 |
-| 8 | 0.0035 | 0.0039 |
-| 10 | 0.0003 | 0.0010 |
-| 40 (banque) | 0 / 1000 | 9·10⁻¹³ |
+| 1 | 0.5148 | 0.5000 |
+| 2 | 0.2550 | 0.2500 |
+| 3 | 0.1253 | 0.1250 |
+| 5 | 0.0288 | 0.0312 |
+| 8 | 0.0022 | 0.0039 |
+| 10 | 0.0005 | 0.0010 |
+| 40 (the bank) | 0 / 1000 | ~9·10⁻¹³ |
 
-**Rejeu** : Eve enregistre une connexion réussie d'Alice et la rejoue. **0/1000 acceptées**,
-car la banque tire de nouveaux défis à chaque connexion.
+I also tried a **replay attack**: Eve records one of Alice's successful logins and plays it
+back. 0/1000 got accepted, because the bank picks new random challenges each time.
 
-**Piège trouvé en implémentant** : si le vérifieur ne vérifie pas que `s` et `z` sont
-inversibles mod N, Eve envoie `s = 0, z = 0` et l'équation `0 = 0·y^(1-b)` passe pour
-les deux défis. [`check_round`](zkp/qr.py) refuse donc tout `s` ou `z` hors de Z_N*.
+**Bug I ran into:** at first the verifier only checked the equation. Then Eve can just send
+`s = 0, z = 0`: `0 = 0·y^(1-b)` holds for both challenges, so she always passes. So
+`check_round` now also checks that `s` and `z` are invertible mod N.
 
-### Zero-knowledge : la banque n'apprend rien sur x
+### Zero-knowledge
 
-Il faut un **simulateur** qui, **sans connaître x**, produit des transcripts `(s, b, z)` de même loi
-que les vrais (slide 40). On choisit la réponse avant la question :
+To show the bank learns nothing, we need a simulator that makes transcripts `(s, b, z)`
+**without knowing x**, with the same distribution as real ones (slide 40). The trick is to
+pick the answer before the question:
 
 ```
-b ← {0,1},   z ← Z_N*,   s = z² / y^(1-b) mod N
+b random,  z random in Z_N*,  s = z² / y^(1-b) mod N
 ```
 
-*(Sur la slide 40 on lit `s = z²/y^b` : c'est la même chose avec l'autre convention pour b.
-Avec la convention de la slide 18 que j'utilise, c'est `y^(1-b)`.)*
+Note: slide 40 writes `s = z²/y^b`. I think that's just the other convention for `b`.
+With the convention from slide 18 (the one I used) it has to be `y^(1-b)`, otherwise the
+check fails.
 
-**Preuve que c'est du ZK parfait** : dans une vraie exécution, `b` est uniforme et `z` est
-uniforme dans Z_N* (`r` uniforme, et `r ↦ r·x` est une bijection de Z_N*). `s` est ensuite
-entièrement déterminé par `(b, z)`. Le simulateur produit exactement la même loi.
+Why this is *perfect* ZK: in a real run `b` is uniform, and `z` is uniform in Z_N* (`r` is
+uniform and multiplying by `x` is a bijection). `s` is then fixed by `(b, z)`. The simulator
+does exactly the same thing.
 
-**Vérification expérimentale** avec un petit modulus `N = 77` (60 000 transcripts de chaque) :
+To check it in practice I used a tiny modulus `N = 77` and collected 60,000 transcripts of each kind:
 
-| comparaison | distance en variation totale |
+| comparison | total variation distance |
 |---|---:|
-| réel / simulé | 0.0233 |
-| réel / réel (bruit d'échantillonnage) | 0.0258 |
+| real vs simulated | 0.0245 |
+| real vs real (just noise) | 0.0250 |
 
-Les deux distributions ont le même support (120 = 2 × |Z₇₇*| transcripts) et diffèrent
-autant que deux échantillons réels entre eux. Le test
-`test_simulator_exact_distribution_small_modulus` vérifie l'égalité exacte des supports.
+Both have the same 120 possible transcripts (= 2 × |Z₇₇*|), and real vs simulated is about
+as close as two real samples are to each other. There's also a test that checks the two
+supports are exactly equal.
 
-**Vérifieur malhonnête V\*** (slide 41) : V\* choisit `b = dernier bit de SHA-256(s)`.
-Le simulateur devine `b`, et **rembobine** V\* si le pari est faux. Comme `s` ne dépend pas
-de `b`, il réussit une fois sur deux. **Mesuré : 2.004 essais par tour en moyenne** (théorie : 2),
-distance réel/simulé = 0.0159.
+**Cheating verifier V\*** (slide 41): I made a V\* that picks `b = last bit of SHA-256(s)`
+instead of flipping a coin. The simulator guesses `b`, and if V\* asks something else it
+rewinds and tries again. Since `s` doesn't depend on `b`, the guess works half the time.
+Measured: **1.992 tries per round** (theory says 2), and distance real vs simulated = 0.0158.
 
-### Preuve de connaissance : l'extracteur
+### Proof of knowledge
 
-Le protocole prouve plus que « y est un carré » : il prouve qu'Alice **connaît** une racine (slides 43-46).
-L'[`extracteur`](zkp/qr.py) fait s'engager Alice, copie son état (rembobinage), pose `b = 1`
-puis, sur la copie, `b = 0` :
+The protocol actually proves more than "y is a square". It proves Alice **knows** a square root
+(slides 43-46). The extractor lets Alice commit to `s`, copies her state (that's the rewinding),
+asks `b = 1` and then `b = 0` on the copy:
 
 ```
-z₁ = r,   z₀ = r·x   ⟹   x = z₀ / z₁ mod N
+z1 = r,  z0 = r·x   =>   x = z0 / z1 mod N
 ```
 
-**Résultat : le vrai x est retrouvé contre Alice. Contre Eve, l'extraction échoue toujours**,
-car elle ne sait jamais répondre aux deux défis pour un même `s`. C'est exactement ce qui
-fait sa probabilité de succès de 1/2.
+Against Alice it gets back the real `x`. Against Eve it always fails, because she can never
+answer both challenges for the same `s`. That's exactly why she only wins half the time.
 
-### Fiat-Shamir : version non interactive et signature
+### Fiat-Shamir (non-interactive version)
 
-Slides 71-73 : on remplace le vérifieur par une fonction de hachage. Alice fait 128 tours en
-parallèle et prend `b₁…b₁₂₈ = SHAKE-256(N, y, message, s₁…s₁₂₈)`. Avec un message,
-c'est une **signature** que n'importe qui peut vérifier.
+From slides 71-73: replace the verifier with a hash function. Alice runs 128 rounds in
+parallel and takes `b1..b128 = SHAKE-256(N, y, message, s1..s128)`. If you put a message in
+the hash it becomes a **signature** anyone can check.
 
-| test | résultat |
-|---|---|
-| signature de « Virement de 100 EUR vers Bob » | valide (32 Ko, ~11 ms) |
-| même preuve, message « 1000 EUR » | **rejetée** |
-| une réponse altérée | **rejetée** |
+- signing "Send 100 EUR to Bob" → valid (proof is ~32 KB, a few ms to compute)
+- same proof with the message changed to "1000 EUR" → **rejected**
+- one response tampered with → **rejected**
 
-Le message entre dans le hash : modifier le message change les défis, et la preuve ne tient plus.
+Changing the message changes the challenges, so the old proof doesn't work anymore.
 
-## 5. Bonus : 3-coloration (tout NP a une ZKP)
+## Bonus: 3-coloring
 
-3-COL est NP-complet. Une ZKP pour 3-COL donne donc une ZKP pour tout problème NP (GMW, slide 54).
-À chaque tour, le prouveur permute les 3 couleurs, s'engage sur chaque sommet avec
-`SHA-256(nonce || couleur)`, et n'ouvre que les deux extrémités de l'arête demandée.
+3-COL is NP-complete, so a ZKP for it gives a ZKP for everything in NP (GMW, slide 54).
+Each round the prover shuffles the 3 colors, commits to every vertex with
+`SHA-256(nonce || color)`, and only opens the two ends of the edge the verifier asks for.
 
-| expérience | résultat |
-|---|---|
-| graphe de Petersen (10 sommets, 15 arêtes), coloriage valide, k = \|E\|² = 225 tours | accepté |
-| K4 (non 3-coloriable), meilleur faux coloriage (1 arête mauvaise sur 6) | acceptation mesurée ≈ (5/6)^k : 0.838 / 0.398 / 0.172 / 0.033 / 0.0015 pour k = 1 / 5 / 10 / 20 / 36 |
-| couleurs révélées, réel vs simulé | distance 0.005 : uniforme sur les 6 paires distinctes dans les deux cas |
+- Petersen graph (10 vertices, 15 edges) with a valid coloring, `k = |E|² = 225` rounds → accepted
+- K4 (not 3-colorable) with the best fake coloring (1 bad edge out of 6) → acceptance follows `(5/6)^k`:
 
-Ici le ZK n'est que **calculatoire** : il repose sur le masquage de l'engagement, alors que
-pour QR il est **parfait** (slide 35).
+| rounds k | measured | (5/6)^k |
+|---:|---:|---:|
+| 1 | 0.8260 | 0.8333 |
+| 5 | 0.3985 | 0.4019 |
+| 10 | 0.1680 | 0.1615 |
+| 20 | 0.0235 | 0.0261 |
+| 36 | 0.0005 | 0.0014 |
 
-## 6. Limites et remarques
+- The colors revealed on the opened edge look the same in real and simulated runs (distance 0.0078):
+  both are uniform over the 6 pairs of different colors.
 
-- **Taille des paramètres** : N de 1024 bits suffit pour un TD ; en pratique il faudrait au moins 2048 bits.
-- **Nombre de tours** : 40 en interactif, ce qui donne une triche réussie avec probabilité 2⁻⁴⁰.
-  Pour Fiat-Shamir il faut 128 tours, car l'attaquant peut essayer hors ligne autant de fois qu'il veut.
-- **Fiat-Shamir** n'est prouvé sûr que dans le modèle de l'oracle aléatoire (slide 72), et
-  le zero-knowledge face à un vérifieur malhonnête ne vaut que pour la version séquentielle.
-- **Simulateur 3-COL** : seul le cas du vérifieur honnête (slide 60) est implémenté.
-- En pratique, on utilise plutôt le protocole de **Schnorr** (logarithme discret) : il fait
-  la même chose avec un seul tour et un grand défi, d'où des preuves beaucoup plus courtes.
+One difference with the QR protocol: here ZK is only **computational** (it depends on the
+commitment being hiding), while for QR it's **perfect** (slide 35).
+
+## Limits / what I'd change
+
+- 1024-bit `N` is fine for a TD, but in real life it should be at least 2048 bits.
+- 40 rounds for the interactive login (cheating chance 2⁻⁴⁰). Fiat-Shamir needs 128 rounds,
+  because there an attacker can try offline as many times as they want.
+- Fiat-Shamir is only proven secure in the random oracle model (slide 72). Also, for a
+  cheating verifier, ZK is only shown for the sequential version, not the parallel one.
+- For 3-coloring I only did the honest-verifier simulator (slide 60).
+- In practice people use **Schnorr** (discrete log) instead: one round with a big challenge
+  does the same job, so the proofs are way shorter.

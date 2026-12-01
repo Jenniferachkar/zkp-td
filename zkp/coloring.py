@@ -1,16 +1,16 @@
-"""Bonus : ZKP pour la 3-coloration de graphe (GMW, slides 54-61).
+"""Bonus: ZKP for graph 3-coloring (GMW, slides 54-61).
 
-3-COL est NP-complet : avoir une ZKP pour ce problème donne une ZKP pour tout NP.
+3-COL is NP-complete, so a ZKP for it gives a ZKP for everything in NP.
 
-Un tour (slide 58) :
-    P : permute aléatoirement les 3 couleurs, s'engage sur la couleur de chaque sommet
-    V : choisit une arête (a, b) au hasard
-    P : ouvre les engagements de a et b
-    V : accepte ssi les ouvertures sont valides et f(a) != f(b)
+One round (slide 58):
+    P: randomly permutes the 3 colors, commits to the color of every vertex
+    V: picks a random edge (a, b)
+    P: opens the commitments of a and b
+    V: accepts iff both openings are valid and f(a) != f(b)
 
-Engagement : c = SHA-256(nonce || couleur), nonce aléatoire de 256 bits.
-    - masquant (hiding) : c ne révèle rien de la couleur sans le nonce
-    - liant (binding)   : ouvrir c sur deux couleurs différentes = trouver une collision SHA-256
+Commitment: c = SHA-256(nonce || color) with a random 256-bit nonce.
+    - hiding: without the nonce, c says nothing about the color
+    - binding: opening c to two different colors = finding a SHA-256 collision
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import secrets
 Edge = tuple[int, int]
 
 
-# --------------------------------------------------------------------------- engagements
+# --------------------------------------------------------------------------- commitments
 def commit(value: int) -> tuple[bytes, bytes]:
     nonce = secrets.token_bytes(32)
     return hashlib.sha256(nonce + bytes([value])).digest(), nonce
@@ -31,7 +31,7 @@ def open_ok(c: bytes, value: int, nonce: bytes) -> bool:
     return hashlib.sha256(nonce + bytes([value])).digest() == c
 
 
-# --------------------------------------------------------------------------- graphes
+# --------------------------------------------------------------------------- graphs
 def petersen() -> tuple[int, list[Edge]]:
     outer = [(i, (i + 1) % 5) for i in range(5)]
     inner = [(5 + i, 5 + (i + 2) % 5) for i in range(5)]
@@ -44,7 +44,7 @@ def k4() -> tuple[int, list[Edge]]:
 
 
 def find_3_coloring(n: int, edges: list[Edge]) -> list[int] | None:
-    """Recherche exhaustive (backtracking), pour les petits graphes de démo."""
+    """Brute force backtracking, fine for the small demo graphs."""
     adj = {v: set() for v in range(n)}
     for a, b in edges:
         adj[a].add(b)
@@ -69,9 +69,9 @@ def bad_edges(edges: list[Edge], coloring: list[int]) -> int:
     return sum(coloring[a] == coloring[b] for a, b in edges)
 
 
-# --------------------------------------------------------------------------- acteurs
+# --------------------------------------------------------------------------- prover / verifier
 class ColoringProver:
-    """Prouveur. Si on lui donne un coloriage faux, c'est un tricheur."""
+    """Prover. If you give it a wrong coloring, it's a cheater."""
 
     def __init__(self, n: int, edges: list[Edge], coloring: list[int]):
         self.n, self.edges, self._col = n, edges, coloring
@@ -79,7 +79,7 @@ class ColoringProver:
 
     def commit(self) -> list[bytes]:
         perm = [0, 1, 2]
-        for i in (2, 1):  # Fisher-Yates avec un aléa cryptographique
+        for i in (2, 1):  # Fisher-Yates shuffle with crypto randomness
             j = secrets.randbelow(i + 1)
             perm[i], perm[j] = perm[j], perm[i]
         self._f = [perm[c] for c in self._col]
@@ -123,11 +123,11 @@ def run_coloring(prover, verifier, rounds: int) -> bool:
 
 
 def simulate_round(n: int, edges: list[Edge]):
-    """Simulateur pour vérifieur honnête (slide 60), sans connaître de coloriage.
+    """Honest-verifier simulator (slide 60), doesn't know any valid coloring.
 
-    Choisit d'avance l'arête (a, b), deux couleurs distinctes au hasard pour a et b,
-    et une couleur quelconque (0) pour les autres sommets : grâce au masquage des
-    engagements, le vérifieur ne peut pas voir la différence.
+    Picks the edge (a, b) in advance, gives a and b two different random colors
+    and color 0 to everything else. Since the commitments are hiding, the
+    verifier can't tell the difference.
     """
     a, b = edges[secrets.randbelow(len(edges))]
     fa = secrets.randbelow(3)

@@ -1,22 +1,22 @@
-"""Preuve à divulgation nulle de connaissance pour les résidus quadratiques.
+"""Zero-knowledge proof for quadratic residuosity (lecture 1, slides 18-20).
 
-Langage (slide 18) :  QR = {(N, y) : il existe x tel que y = x^2 mod N}
-Témoin              :  x, une racine carrée de y modulo N.
+Language:  QR = {(N, y) : there is an x with y = x^2 mod N}
+Witness:   x, a square root of y mod N
 
-Un tour du protocole (notation des slides) :
-    P : choisit r aléatoire dans Z_N^*, envoie s = r^2 mod N
-    V : tire un bit b
-    P : si b = 1 envoie z = r ; si b = 0 envoie z = r*x mod N
-    V : accepte ssi z^2 = s * y^(1-b) mod N
+One round (same notation as the slides):
+    P: picks a random r in Z_N^*, sends s = r^2 mod N
+    V: flips a coin b
+    P: if b = 1 sends z = r, if b = 0 sends z = r*x mod N
+    V: accepts iff z^2 = s * y^(1-b) mod N
 
-On répète k tours : un prouveur qui ne connaît pas x est pris avec probabilité 1 - 2^-k.
+Repeat k rounds -> a prover who doesn't know x gets caught with prob 1 - 2^-k.
 
-Ce module contient tout ce que le cours définit autour de ce protocole :
-    - prouveur et vérifieur honnêtes            (complétude)
-    - prouveur tricheur et attaque par rejeu    (soundness)
-    - simulateurs, vérifieur honnête et V*      (zero-knowledge, slides 40-41)
-    - extracteur par rembobinage                (preuve de connaissance, slides 45-46)
-    - version non interactive par Fiat-Shamir   (slides 71-73), utilisée aussi comme signature
+What's in this file:
+    - honest prover / honest verifier          (completeness)
+    - cheating prover + replay attack          (soundness)
+    - simulators for honest V and for any V*   (zero-knowledge, slides 40-41)
+    - rewinding extractor                      (proof of knowledge, slides 45-46)
+    - non-interactive version with Fiat-Shamir (slides 71-73), also works as a signature
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from .numtheory import random_prime, random_unit
 Transcript = tuple[int, int, int]  # (s, b, z)
 
 
-# --------------------------------------------------------------------------- clés
+# --------------------------------------------------------------------------- keys
 @dataclass(frozen=True)
 class PublicKey:
     N: int
@@ -40,10 +40,10 @@ class PublicKey:
 
 
 def keygen(bits: int = 1024) -> tuple[PublicKey, int]:
-    """Génère (clé publique (N, y), secret x) avec y = x^2 mod N.
+    """Returns (public key (N, y), secret x) with y = x^2 mod N.
 
-    La factorisation de N est jetée : sans elle, retrouver x à partir de y
-    est aussi dur que factoriser N (slide 7).
+    We throw away p and q: without the factorization, finding x from y is
+    as hard as factoring N (slide 7).
     """
     p = random_prime(bits // 2)
     q = random_prime(bits // 2)
@@ -55,10 +55,10 @@ def keygen(bits: int = 1024) -> tuple[PublicKey, int]:
 
 
 def check_round(pk: PublicKey, s: int, b: int, z: int) -> bool:
-    """Prédicat de vérification d'un tour : z^2 = s * y^(1-b) mod N.
+    """Checks one round: z^2 = s * y^(1-b) mod N.
 
-    On impose aussi s, z dans Z_N^* : sinon le tricheur enverrait s = z = 0,
-    qui vérifie l'équation pour les deux défis.
+    We also check that s and z are in Z_N^*. Otherwise a cheater can just send
+    s = z = 0 and the equation holds for both challenges (found this while testing).
     """
     N, y = pk.N, pk.y
     if b not in (0, 1) or not (0 < s < N and 0 < z < N):
@@ -68,12 +68,12 @@ def check_round(pk: PublicKey, s: int, b: int, z: int) -> bool:
     return pow(z, 2, N) == s * pow(y, 1 - b, N) % N
 
 
-# --------------------------------------------------------------------------- acteurs
+# --------------------------------------------------------------------------- provers / verifiers
 class HonestProver:
-    """Connaît x avec x^2 = y mod N."""
+    """Knows x such that x^2 = y mod N."""
 
     def __init__(self, pk: PublicKey, x: int):
-        assert pow(x, 2, pk.N) == pk.y, "x n'est pas une racine de y"
+        assert pow(x, 2, pk.N) == pk.y, "x is not a square root of y"
         self.pk, self._x, self._r = pk, x, None
 
     def commit(self) -> int:
@@ -85,12 +85,12 @@ class HonestProver:
 
 
 class CheatingProver:
-    """Ne connaît pas x (y peut même ne pas être un carré).
+    """Doesn't know x (y might not even be a square).
 
-    Stratégie optimale : parier sur le défi c avant de s'engager.
-        c = 1 : s = r^2        et répondre z = r     (marche si b = 1)
-        c = 0 : s = r^2 / y    et répondre z = r     (marche si b = 0, car z^2 = s*y)
-    Le pari est bon avec probabilité 1/2 exactement.
+    Best strategy: guess the challenge c before committing.
+        c = 1: s = r^2      and answer z = r   (works if b = 1)
+        c = 0: s = r^2 / y  and answer z = r   (works if b = 0, since z^2 = s*y)
+    The guess is right with probability exactly 1/2.
     """
 
     def __init__(self, pk: PublicKey):
@@ -106,11 +106,11 @@ class CheatingProver:
     def respond(self, b: int) -> int:
         if b == self._guess:
             return self._r
-        return random_unit(self.pk.N)  # ne sait pas répondre : réponse au hasard
+        return random_unit(self.pk.N)  # wrong guess, can't answer -> random value
 
 
 class ReplayProver:
-    """Attaquant qui a intercepté une authentification réussie et la rejoue."""
+    """Attacker who recorded one of Alice's successful logins and replays it."""
 
     def __init__(self, transcript: list[Transcript]):
         self._t, self._i = transcript, -1
@@ -136,7 +136,7 @@ class HonestVerifier:
 
 
 def run_protocol(prover, verifier, rounds: int = 40) -> tuple[bool, list[Transcript]]:
-    """Exécute k tours ; renvoie (accepté ?, transcript = vue du vérifieur)."""
+    """Runs k rounds, returns (accepted?, transcript = what the verifier saw)."""
     transcript = []
     for _ in range(rounds):
         s = prover.commit()
@@ -150,12 +150,11 @@ def run_protocol(prover, verifier, rounds: int = 40) -> tuple[bool, list[Transcr
 
 # --------------------------------------------------------------------------- zero-knowledge
 def simulate_round(pk: PublicKey) -> Transcript:
-    """Simulateur pour le vérifieur honnête (slide 40), SANS connaître x.
+    """Simulator for the honest verifier (slide 40). Does NOT use x.
 
-    On choisit la réponse d'abord, puis on fabrique l'engagement qui va avec :
-        b au hasard, z au hasard dans Z_N^*, s = z^2 / y^(1-b) mod N.
-    (s, b, z) a exactement la même loi qu'une vraie exécution :
-    b uniforme, z uniforme dans Z_N^*, et s déterminé par (b, z).
+    Trick: pick the answer first, then build the commitment that matches it:
+        b random, z random in Z_N^*, s = z^2 / y^(1-b) mod N
+    Same distribution as a real run: b uniform, z uniform in Z_N^*, s fixed by (b, z).
     """
     N, y = pk.N, pk.y
     b = secrets.randbelow(2)
@@ -170,13 +169,13 @@ def simulate(pk: PublicKey, rounds: int = 40) -> list[Transcript]:
 
 def simulate_malicious(pk: PublicKey, v_star: Callable[[PublicKey, int], int],
                        rounds: int = 40) -> tuple[list[Transcript], int]:
-    """Simulateur pour un vérifieur malhonnête V* quelconque (slide 41).
+    """Simulator for any (possibly cheating) verifier V* (slide 41).
 
-    V* choisit son défi comme il veut en fonction de s. Le simulateur devine b,
-    fabrique (s, z), et « rembobine » V* si V*(s) != b. Comme s ne dépend pas
-    de b (s est un carré uniforme dans les deux cas), le pari est bon avec
-    probabilité 1/2 : 2 essais en moyenne par tour.
-    Renvoie (transcript simulé, nombre total d'essais).
+    V* can pick b however it wants depending on s. The simulator guesses b,
+    builds (s, z), and if V*(s) != b it rewinds and tries again. s doesn't
+    depend on b (it's a uniform square either way) so the guess works half
+    the time -> 2 tries per round on average.
+    Returns (simulated transcript, total number of tries).
     """
     transcript, attempts = [], 0
     for _ in range(rounds):
@@ -190,7 +189,7 @@ def simulate_malicious(pk: PublicKey, v_star: Callable[[PublicKey, int], int],
 
 
 class MaliciousVerifier(HonestVerifier):
-    """V* qui ne tire pas son défi au hasard mais le calcule à partir de s."""
+    """V* that computes b from s instead of flipping a real coin."""
 
     def __init__(self, pk: PublicKey, strategy: Callable[[PublicKey, int], int]):
         super().__init__(pk)
@@ -201,16 +200,16 @@ class MaliciousVerifier(HonestVerifier):
         return self._b
 
 
-# --------------------------------------------------------------------------- preuve de connaissance
+# --------------------------------------------------------------------------- proof of knowledge
 def extract(pk: PublicKey, prover) -> int | None:
-    """Extracteur par rembobinage (slides 45-46).
+    """Rewinding extractor (slides 45-46).
 
-    On fait s'engager le prouveur, on photographie son état (rembobinage),
-    puis on lui pose LES DEUX questions sur le même engagement s :
+    Let the prover commit to s, save its state (= rewinding), then ask BOTH
+    questions on the same s:
         b = 1 -> z1 = r        b = 0 -> z0 = r*x
-    et on calcule x = z0 / z1 mod N.
-    Un prouveur capable de répondre aux deux défis connaît donc x.
-    Renvoie None si le prouveur échoue à l'une des deux questions.
+    and compute x = z0 / z1 mod N.
+    So anyone who can answer both challenges actually knows x.
+    Returns None if the prover fails one of the two questions.
     """
     s = prover.commit()
     rewound = copy.deepcopy(prover)
@@ -231,7 +230,7 @@ def extract_with_retries(pk: PublicKey, prover, tries: int = 64) -> int | None:
 
 # --------------------------------------------------------------------------- Fiat-Shamir
 def _challenge_bits(pk: PublicKey, message: bytes, commitments: list[int], k: int) -> list[int]:
-    """Défis b_1..b_k = H(N, y, message, s_1..s_k) : le hash remplace le vérifieur."""
+    """Challenges b_1..b_k = H(N, y, message, s_1..s_k): the hash plays the verifier."""
     h = hashlib.shake_256()
     h.update(b"ZKP-QR-FiatShamir|")
     for v in (pk.N, pk.y, *commitments):
@@ -248,9 +247,9 @@ class NIZKProof:
 
 
 def fs_prove(pk: PublicKey, x: int, message: bytes = b"", rounds: int = 128) -> NIZKProof:
-    """Preuve non interactive : k tours en parallèle, défis tirés du hash.
+    """Non-interactive proof: k rounds in parallel, challenges come from the hash.
 
-    Avec un message, c'est un schéma de signature (Fiat-Shamir 1986).
+    If we put a message in, it's basically a signature (Fiat-Shamir 1986).
     """
     N = pk.N
     rs = [random_unit(N) for _ in range(rounds)]

@@ -1,4 +1,4 @@
-"""Outils d'arithmétique modulaire (bibliothèque standard uniquement)."""
+"""Small number theory helpers (only uses the standard library)."""
 import math
 import secrets
 
@@ -6,7 +6,7 @@ _SMALL_PRIMES = [p for p in range(3, 1000, 2) if all(p % d for d in range(3, int
 
 
 def is_probable_prime(n: int, rounds: int = 40) -> bool:
-    """Test de primalité de Miller-Rabin (erreur <= 4^-rounds)."""
+    """Miller-Rabin primality test (error probability <= 4^-rounds)."""
     if n < 2:
         return False
     if n in (2, 3):
@@ -37,7 +37,7 @@ def is_probable_prime(n: int, rounds: int = 40) -> bool:
 
 
 def random_prime(bits: int) -> int:
-    """Nombre premier aléatoire d'exactement `bits` bits."""
+    """Random prime with exactly `bits` bits."""
     while True:
         candidate = secrets.randbits(bits) | (1 << (bits - 1)) | 1
         if is_probable_prime(candidate):
@@ -45,7 +45,7 @@ def random_prime(bits: int) -> int:
 
 
 def random_unit(n: int) -> int:
-    """Élément uniforme de Z_n^* (1 <= r < n, pgcd(r, n) = 1)."""
+    """Uniform element of Z_n^* (1 <= r < n and gcd(r, n) = 1)."""
     while True:
         r = secrets.randbelow(n - 1) + 1
         if math.gcd(r, n) == 1:
@@ -53,5 +53,5 @@ def random_unit(n: int) -> int:
 
 
 def units(n: int) -> list[int]:
-    """Liste de Z_n^* (uniquement pour les petits n des expériences)."""
+    """All of Z_n^* (only used for the small n in the experiments)."""
     return [r for r in range(1, n) if math.gcd(r, n) == 1]
