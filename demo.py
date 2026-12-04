@@ -1,6 +1,6 @@
 """ZKP TD - KZG polynomial commitments, with a "committed gradebook" example.
 
-Run:  python demo.py      (takes ~30 s, pairings in pure Python are slow)
+Run:  python demo.py      (takes ~1 min, pairings in pure Python are slow)
 """
 import secrets
 import time
@@ -10,6 +10,7 @@ from py_ecc.optimized_bn128 import normalize
 
 from kzg import grades as gb
 from kzg import kzg
+from kzg import passproof as pp
 
 STUDENTS = ["Alice", "Bob", "Chloe", "David", "Emma", "Farid"]
 GRADES = [14, 9, 17, 12, 11, 15]
@@ -99,6 +100,40 @@ def main() -> None:
     partial = kzg.proof_from_trapdoor(s1 * s2 % R, C, 2, 20)
     print(f"With only 2 of the 3 secrets (s1*s2): "
           f"accepted = {gb.verify_grade(srs, C, 2, 20, partial)}")
+
+    # ------------------------------------------------------------------ 7
+    title("7. The real ZKP: 'my grade is >= 10' without revealing it")
+    print("Students apply for an internship. The recruiter only gets the public")
+    print("commitment C and a proof that the student's grade is >= 10.")
+    for i, name in enumerate(STUDENTS, start=1):
+        y, pi = book.prove_grade(i)       # what the teacher gave the student
+        try:
+            t = time.perf_counter()
+            proof = pp.prove_pass(srs, C, i, y, pi)
+            ok = pp.verify_pass(srs, C, i, proof)
+            print(f"  {name:<6} -> proof accepted: {ok}  "
+                  f"({pp.proof_size(proof)} bytes, {time.perf_counter() - t:.2f} s)")
+        except ValueError:
+            print(f"  {name:<6} -> can't make an honest proof (grade < 10)")
+
+    print("\nBob (9/20) tries to cheat anyway:")
+    y, pi = book.prove_grade(2)
+    for attempt, proof in pp.cheating_attempts(srs, C, 2, y, pi).items():
+        print(f"  {attempt:<52} accepted: {pp.verify_pass(srs, C, 2, proof)}")
+
+    print("\nWhat the recruiter sees for Alice and Farid (14 and 15):")
+    for i in (1, 6):
+        y, pi = book.prove_grade(i)
+        proof = pp.prove_pass(srs, C, i, y, pi)
+        print(f"  {STUDENTS[i - 1]:<6} Cy = {short(proof.cy)}  B_0 = {short(proof.bits[0].B)}")
+    print("  -> random-looking points: Cy = y*G + rho*K is a Pedersen commitment,")
+    print("     perfectly hiding thanks to the random rho.")
+
+    print("\nSimulator: with the trapdoor s, a valid proof for Emma is made WITHOUT her grade:")
+    sim = pp.simulate_pass(srs, s, C, 5)
+    print(f"  simulated proof accepted: {pp.verify_pass(srs, C, 5, sim)}")
+    print("  -> since proofs can be made without the grade, they can't leak it.")
+    print("     (and it's one more reason why s must be deleted)")
 
 
 if __name__ == "__main__":

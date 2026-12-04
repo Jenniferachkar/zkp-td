@@ -10,6 +10,7 @@ from py_ecc.optimized_bn128 import curve_order as R
 
 from kzg import grades as gb
 from kzg import kzg, poly
+from kzg import passproof as pp
 
 
 class TestPoly(unittest.TestCase):
@@ -91,6 +92,34 @@ class TestGrades(unittest.TestCase):
         plain = gb.GradeBook(self.srs, self.GRADES, blinding=False)
         self.assertEqual(gb.brute_force_grade(self.srs, plain.commitment, known, 1, 4), 14)
         self.assertIsNone(gb.brute_force_grade(self.srs, self.book.commitment, known, 1, 4))
+
+
+class TestPassProof(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srs, cls.s = kzg.trusted_setup(max_degree=6)
+        cls.book = gb.GradeBook(cls.srs, [14, 9, 10, 20])
+        cls.C = cls.book.commitment
+
+    def test_passing_grades(self):
+        for i in (1, 3, 4):   # 14, 10 (edge case), 20
+            y, pi = self.book.prove_grade(i)
+            self.assertTrue(pp.verify_pass(self.srs, self.C, i, pp.prove_pass(self.srs, self.C, i, y, pi)))
+
+    def test_failing_grade(self):
+        y, pi = self.book.prove_grade(2)
+        with self.assertRaises(ValueError):
+            pp.prove_pass(self.srs, self.C, 2, y, pi)
+        for proof in pp.cheating_attempts(self.srs, self.C, 2, y, pi).values():
+            self.assertFalse(pp.verify_pass(self.srs, self.C, 2, proof))
+
+    def test_proof_bound_to_student(self):
+        y, pi = self.book.prove_grade(1)
+        proof = pp.prove_pass(self.srs, self.C, 1, y, pi)
+        self.assertFalse(pp.verify_pass(self.srs, self.C, 2, proof))  # Bob can't reuse Alice's
+
+    def test_simulator(self):
+        self.assertTrue(pp.verify_pass(self.srs, self.C, 2, pp.simulate_pass(self.srs, self.s, self.C, 2)))
 
 
 if __name__ == "__main__":
