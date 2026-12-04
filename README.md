@@ -1,180 +1,156 @@
-# ZKP TD – Passwordless login with a zero-knowledge proof
+# ZKP TD – KZG polynomial commitments
 
-For this TD we had to implement a zero-knowledge proof, and the theme was up to us.
-I went with **logging in to a bank without ever sending a password**, using the
-quadratic residuosity ZKP from lecture 1 (slides 18-52). As a bonus I also did the
-graph 3-coloring ZKP (slides 54-61), since that's the one that shows all of NP has ZK proofs.
+For this TD we had to implement something zero-knowledge, and the theme was up to us.
+I chose the **KZG (Kate) polynomial commitment scheme**. It's the building block that
+PLONK uses, and I learned it from the video *"How does PLONK work? Part 10: The Kate
+polynomial commitment scheme"*.
 
-Everything is in Python with only the standard library, so there's nothing to install.
-
-```
-python demo.py            # runs the whole scenario + the experiments
-python -m unittest -v     # 15 tests
-```
-
-(needs Python 3.10+)
-
-## The idea
-
-With a normal password, Alice sends her secret to the server every time she logs in.
-If someone listens, or if the bank's database leaks, the secret is gone (slide 51).
-
-With a ZKP (the Fiat-Shamir identification idea from slide 52), Alice proves she
-**knows** a secret without showing it:
-
-- **Sign up:** Alice picks a random `x` and computes `y = x² mod N`. The bank only stores `(N, y)`.
-- **Login:** Alice proves in zero-knowledge that she knows a square root of `y`.
-
-Getting `x` back from `(N, y)` is as hard as factoring `N` (slide 7), so even if the
-bank's database leaks, nobody can log in as Alice. In the demo `N` is 1024 bits.
-
-## The protocol (one round)
+To have a concrete use case, I made a **committed gradebook**: the teacher publishes one
+commitment for the grades of the whole class. Each student can check their own grade,
+the teacher can't cheat, and students learn nothing about each other's grades.
 
 ```
-Alice                                   Bank
-picks random r in Z_N*
-s = r² mod N         ---- s ---->
-                     <--- b ----        flips a coin b in {0,1}
-z = r    if b = 1
-z = r·x  if b = 0    ---- z ---->
-                                        accepts if z² = s · y^(1-b) mod N
-                                        (and s, z are in Z_N*)
+pip install -r requirements.txt   # only py_ecc (for the BN254 curve and the pairing)
+python demo.py                    # full scenario, ~30 s (pairings in pure Python are slow)
+python -m unittest -v             # 11 tests
 ```
 
-The way I understand it (slide 21): Alice *could* give both answers `r` and `r·x`, but
-both together would reveal `x = (r·x)/r`. One answer alone reveals nothing. The bank
-picks which one it wants, and after `k` rounds it's convinced.
+I didn't code the elliptic curve and the pairing myself, that would be a whole project on
+its own. I used `py_ecc` (from the Ethereum Foundation) for that part. Everything about
+KZG itself is my code.
+
+## How KZG works
+
+The goal: commit to a polynomial `f(x) = f0 + f1·x + f2·x² + ...` with one small value,
+then later prove `f(z) = y` for any `z` without revealing `f`.
+
+**1. Setup.** Pick a random secret `s` and publish the SRS (structured reference string):
+
+```
+G, [s]G, [s²]G, [s³]G, ...      (in G1)
+H, [s]H                         (in G2, needed for the check)
+```
+
+Then `s` must be deleted. It's called the "toxic waste" (see section 6 of the demo).
+
+**2. Commit.** Anyone can compute, without knowing `s`:
+
+```
+com(f) = f0·G + f1·[s]G + f2·[s²]G + ... = [f0 + f1·s + f2·s² + ...]G = [f(s)]G
+```
+
+So the commitment is just `f(s)` "hidden in the exponent". It's one curve point, whatever the degree.
+
+**3. Evaluation proof.** To prove `f(z) = y`, use the fact that
+`f(x) - y` is divisible by `(x - z)` exactly when `f(z) = y`:
+
+```
+f(x) - y = (x - z) · h(x)
+```
+
+The prover computes `h(x)` (synthetic division) and sends `π = com(h) = [h(s)]G`.
+
+**4. Verification.** If the equation holds as polynomials, it holds at the random point `s`.
+The other way around, two different polynomials of degree `d` agree on at most `d` points
+(Schwartz-Zippel), so they almost never agree at a random `s`. The verifier wants to check
+
+```
+[f(s) - y]G = (s - z) · [h(s)]G
+```
+
+but it can't multiply two hidden values together. This is where the pairing
+`e : G1 × G2 → GT` comes in, since `e([a]G, [b]H) = e(G, H)^(ab)`:
+
+```
+e(com(f) - [y]G, H)  ==  e(π, [s]H - [z]H)
+```
+
+## The gradebook
+
+Like in PLONK, the data is encoded as a polynomial through interpolation: student `i` is the
+point `x = i`, so `f(i) = grade of student i`. A student's grade + proof is just an evaluation
+proof at their point.
+
+There's one extra trick for privacy. I also put a **random value at `x = 0`**, which is never
+opened (the "blinding" value). Section 5 explains why.
 
 ## Files
 
-- `zkp/numtheory.py` – Miller-Rabin, random primes, random elements of Z_N*
-- `zkp/qr.py` – the main protocol: honest prover, cheating prover, replay attacker, honest and cheating verifier, simulators, extractor, Fiat-Shamir
-- `zkp/coloring.py` – bonus 3-coloring with SHA-256 commitments
-- `demo.py` – the Alice / Eve / bank scenario with all the measurements
-- `tests/test_zkp.py` – unit tests
+- `kzg/poly.py` – polynomials over F_r: evaluation, add/mul, division by `(x - z)`, Lagrange interpolation
+- `kzg/kzg.py` – setup, ceremony, commit, open, verify, and proofs made with the trapdoor
+- `kzg/grades.py` – the gradebook: commit to grades, prove a grade, a lying teacher, a brute force attack
+- `demo.py` – the whole scenario
+- `tests/test_kzg.py` – unit tests
 
-## Checking the properties from the lecture
+## What the demo shows
 
-The numbers below come from one run of `demo.py`. They change a bit each time since everything is random.
+These results come from one run of `demo.py`.
 
-### Completeness
+### 1. Setup ceremony
 
-If Alice really knows `x` she always gets in: for `b = 0`, `z² = r²x² = s·y`, and for `b = 1`, `z² = r² = s`.
+Trusting one person to delete `s` is a bit weak, so I did a small **powers of tau ceremony**
+with 3 participants. Each one takes the current SRS and multiplies `[s^i]G` by `t^i` with
+their own secret `t`. The final secret is `s1·s2·s3`, so if even **one** participant deletes
+their secret, nobody can rebuild `s`. A pairing check
+`e([s^(i+1)]G, H) == e([s^i]G, [s]H)` confirms the SRS is really made of powers of one same `s`.
 
-Result: **50/50 logins accepted.**
+### 2. Commit
 
-### Soundness
+The teacher publishes `C = [f(s)]G`: one point (64 bytes) for the whole class.
 
-Eve doesn't know `x`. The best she can do (`CheatingProver`) is guess the challenge before
-committing. If she guesses `b = 0` she sends `s = r²/y` and answers `z = r`. That works
-half the time, so after `k` rounds she gets in with probability `2^-k`.
+### 3. Completeness
 
-| rounds k | Eve's measured success (4000 tries) | 2^-k |
-|---:|---:|---:|
-| 1 | 0.5148 | 0.5000 |
-| 2 | 0.2550 | 0.2500 |
-| 3 | 0.1253 | 0.1250 |
-| 5 | 0.0288 | 0.0312 |
-| 8 | 0.0022 | 0.0039 |
-| 10 | 0.0005 | 0.0010 |
-| 40 (the bank) | 0 / 1000 | ~9·10⁻¹³ |
+All 6 students get their grade + proof, and every proof is accepted (~1.5 s each, mostly the 2 pairings).
 
-I also tried a **replay attack**: Eve records one of Alice's successful logins and plays it
-back. 0/1000 got accepted, because the bank picks new random challenges each time.
+### 4. Binding (the teacher can't lie)
 
-**Bug I ran into:** at first the verifier only checked the equation. Then Eve can just send
-`s = 0, z = 0`: `0 = 0·y^(1-b)` holds for both challenges, so she always passes. So
-`check_round` now also checks that `s` and `z` are invertible mod N.
+- The teacher tries to prove Bob got 16 when he got 9. Then `(f(x) - 16) / (x - 2)` has
+  remainder `f(2) - 16 = -7`, so no valid `h(x)` exists. Committing to the quotient anyway
+  gets **rejected**.
+- Bob tries to reuse Chloe's proof to claim her 17/20 → **rejected** (the proof is tied to the point `z`).
 
-### Zero-knowledge
+Formally, binding relies on the q-SDH assumption: you can't find `h` for a wrong value
+without knowing `s`.
 
-To show the bank learns nothing, we need a simulator that makes transcripts `(s, b, z)`
-**without knowing x**, with the same distribution as real ones (slide 40). The trick is to
-pick the answer before the question:
+### 5. Hiding / zero-knowledge
 
-```
-b random,  z random in Z_N*,  s = z² / y^(1-b) mod N
-```
+At first I didn't have the blinding value, and then I realised there's an easy attack. Grades
+only go from 0 to 20, so if Bob knows (or guesses) everyone's grade except Alice's, he can
+try the 21 values, recompute the commitment, and compare:
 
-Note: slide 40 writes `s = z²/y^b`. I think that's just the other convention for `b`.
-With the convention from slide 18 (the one I used) it has to be `y^(1-b)`, otherwise the
-check fails.
+- without blinding: **Alice's grade found (14)**
+- with blinding: **nothing found**
 
-Why this is *perfect* ZK: in a real run `b` is uniform, and `z` is uniform in Z_N* (`r` is
-uniform and multiplying by `x` is a bijection). `s` is then fixed by `(b, z)`. The simulator
-does exactly the same thing.
+With the random `f(0)`, `C = [f(s)]G` is a uniformly random point even if you know all the
+opened grades, so there's nothing left to brute force.
 
-To check it in practice I used a tiny modulus `N = 77` and collected 60,000 transcripts of each kind:
-
-| comparison | total variation distance |
-|---|---:|
-| real vs simulated | 0.0245 |
-| real vs real (just noise) | 0.0250 |
-
-Both have the same 120 possible transcripts (= 2 × |Z₇₇*|), and real vs simulated is about
-as close as two real samples are to each other. There's also a test that checks the two
-supports are exactly equal.
-
-**Cheating verifier V\*** (slide 41): I made a V\* that picks `b = last bit of SHA-256(s)`
-instead of flipping a coin. The simulator guesses `b`, and if V\* asks something else it
-rewinds and tries again. Since `s` doesn't depend on `b`, the guess works half the time.
-Measured: **1.992 tries per round** (theory says 2), and distance real vs simulated = 0.0158.
-
-### Proof of knowledge
-
-The protocol actually proves more than "y is a square". It proves Alice **knows** a square root
-(slides 43-46). The extractor lets Alice commit to `s`, copies her state (that's the rewinding),
-asks `b = 1` and then `b = 0` on the copy:
+**Simulator (link with lecture 1):** someone who knows the trapdoor `s` can compute a proof
+from public stuff only, without knowing `f`:
 
 ```
-z1 = r,  z0 = r·x   =>   x = z0 / z1 mod N
+π = (C - [y]G) / (s - z)
 ```
 
-Against Alice it gets back the real `x`. Against Eve it always fails, because she can never
-answer both challenges for the same `s`. That's exactly why she only wins half the time.
+The demo checks that this gives **exactly the same point** as the real proof. So the proof is
+fully determined by `(C, z, y)` and reveals nothing beyond the grade itself. It's the same
+simulation idea as in the lecture, except the simulator gets its power from the setup
+trapdoor instead of from rewinding.
 
-### Fiat-Shamir (non-interactive version)
+### 6. Why the toxic waste must be deleted
 
-From slides 71-73: replace the verifier with a hash function. Alice runs 128 rounds in
-parallel and takes `b1..b128 = SHAKE-256(N, y, message, s1..s128)`. If you put a message in
-the hash it becomes a **signature** anyone can check.
+The same formula is also an attack. If `s` leaks, the teacher can "prove" Bob got
+**20/20 and it's accepted**. With only 2 of the 3 ceremony secrets the forged proof is
+**rejected**, which is the whole point of the ceremony.
 
-- signing "Send 100 EUR to Bob" → valid (proof is ~32 KB, a few ms to compute)
-- same proof with the message changed to "1000 EUR" → **rejected**
-- one response tampered with → **rejected**
+## Limits / what I'd improve
 
-Changing the message changes the challenges, so the old proof doesn't work anymore.
-
-## Bonus: 3-coloring
-
-3-COL is NP-complete, so a ZKP for it gives a ZKP for everything in NP (GMW, slide 54).
-Each round the prover shuffles the 3 colors, commits to every vertex with
-`SHA-256(nonce || color)`, and only opens the two ends of the edge the verifier asks for.
-
-- Petersen graph (10 vertices, 15 edges) with a valid coloring, `k = |E|² = 225` rounds → accepted
-- K4 (not 3-colorable) with the best fake coloring (1 bad edge out of 6) → acceptance follows `(5/6)^k`:
-
-| rounds k | measured | (5/6)^k |
-|---:|---:|---:|
-| 1 | 0.8260 | 0.8333 |
-| 5 | 0.3985 | 0.4019 |
-| 10 | 0.1680 | 0.1615 |
-| 20 | 0.0235 | 0.0261 |
-| 36 | 0.0005 | 0.0014 |
-
-- The colors revealed on the opened edge look the same in real and simulated runs (distance 0.0078):
-  both are uniform over the 6 pairs of different colors.
-
-One difference with the QR protocol: here ZK is only **computational** (it depends on the
-commitment being hiding), while for QR it's **perfect** (slide 35).
-
-## Limits / what I'd change
-
-- 1024-bit `N` is fine for a TD, but in real life it should be at least 2048 bits.
-- 40 rounds for the interactive login (cheating chance 2⁻⁴⁰). Fiat-Shamir needs 128 rounds,
-  because there an attacker can try offline as many times as they want.
-- Fiat-Shamir is only proven secure in the random oracle model (slide 72). Also, for a
-  cheating verifier, ZK is only shown for the sequential version, not the parallel one.
-- For 3-coloring I only did the honest-verifier simulator (slide 60).
-- In practice people use **Schnorr** (discrete log) instead: one round with a big challenge
-  does the same job, so the proofs are way shorter.
+- The pairing is slow in pure Python (~0.65 s each). Real libraries in Rust or C do it in about a millisecond.
+- `verify` computes 2 pairings. You could merge them into one product with a single final
+  exponentiation, but I kept it readable.
+- I only did single-point openings. PLONK also uses batch openings (several points or
+  several polynomials in one proof).
+- The setup is my own small simulation of a ceremony, not a real multi-party protocol over the
+  network. Also, participants don't prove they did their step correctly: I only check the
+  final SRS.
+- The proof does reveal the grade itself. That's on purpose here, since the student is
+  supposed to see their own grade.
