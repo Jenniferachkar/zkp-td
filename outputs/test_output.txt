@@ -1,0 +1,20 @@
+test_blinding_stops_brute_force (tests.test_kzg.TestGrades.test_blinding_stops_brute_force) ... ok
+test_student_can_verify (tests.test_kzg.TestGrades.test_student_can_verify) ... ok
+test_teacher_cannot_lie (tests.test_kzg.TestGrades.test_teacher_cannot_lie) ... ok
+test_ceremony (tests.test_kzg.TestKZG.test_ceremony) ... ok
+test_commitment_is_f_of_s (tests.test_kzg.TestKZG.test_commitment_is_f_of_s) ... ok
+test_completeness (tests.test_kzg.TestKZG.test_completeness) ... ok
+test_trapdoor_forges_and_simulates (tests.test_kzg.TestKZG.test_trapdoor_forges_and_simulates) ... ok
+test_wrong_value_rejected (tests.test_kzg.TestKZG.test_wrong_value_rejected) ... ok
+test_failing_grade (tests.test_kzg.TestPassProof.test_failing_grade) ... ok
+test_passing_grades (tests.test_kzg.TestPassProof.test_passing_grades) ... ok
+test_proof_bound_to_student (tests.test_kzg.TestPassProof.test_proof_bound_to_student) ... ok
+test_simulator (tests.test_kzg.TestPassProof.test_simulator) ... ok
+test_div_by_linear (tests.test_kzg.TestPoly.test_div_by_linear) ... ok
+test_evaluate (tests.test_kzg.TestPoly.test_evaluate) ... ok
+test_interpolate (tests.test_kzg.TestPoly.test_interpolate) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 21.606s
+
+OK

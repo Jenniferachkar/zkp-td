@@ -162,6 +162,127 @@ Knowing `s` breaks everything: with `π = (C - [y]G) / (s - z)` the teacher can 
 **20/20, and it's accepted**. With only 2 of the 3 ceremony secrets, the forged proof is
 **rejected**. That's the point of the ceremony.
 
+## 7. Expected output
+
+The full outputs are saved in [`outputs/demo_output.txt`](outputs/demo_output.txt) and
+[`outputs/test_output.txt`](outputs/test_output.txt). Every run uses fresh randomness, so the
+curve points and timings change each time. The `True`/`False` results and the grades are
+always the same.
+
+Output of `python demo.py`:
+
+```
+========================================================================
+1. Setup: a 'powers of tau' ceremony with 3 participants
+========================================================================
+SRS = {G, [s]G, ..., [s^8]G} + {H, [s]H}, built in 0.59 s
+The final secret is s = s1*s2*s3: as long as ONE participant deletes
+their secret, nobody can rebuild s.
+Pairing check that the SRS really is powers of one s: True
+
+========================================================================
+2. Commit: the teacher commits to all the grades
+========================================================================
+Grades are encoded as a polynomial: f(i) = grade of student i,
+plus a random blinding value at f(0) that is never opened.
+Published commitment C = [f(s)]G = (17822140646846847783..., ...)
+That's one curve point (64 bytes) for the whole class, whatever its size.
+
+========================================================================
+3. Completeness: every student checks their own grade
+========================================================================
+  Alice  gets 14/20 + proof -> valid: True  (1.60 s)
+  Bob    gets  9/20 + proof -> valid: True  (1.58 s)
+  Chloe  gets 17/20 + proof -> valid: True  (1.67 s)
+  David  gets 12/20 + proof -> valid: True  (1.66 s)
+  Emma   gets 11/20 + proof -> valid: True  (1.58 s)
+  Farid  gets 15/20 + proof -> valid: True  (1.55 s)
+
+========================================================================
+4. Binding: the teacher can't lie about a grade
+========================================================================
+Teacher tries to prove Bob got 16/20 (he really got 9):
+  (f(x) - 16) / (x - 2) has remainder f(2) - 16 = -7 != 0, so no valid h(x) exists
+  proof accepted? False
+Bob reuses Chloe's proof to claim her 17/20: False
+
+========================================================================
+5. Hiding / zero-knowledge: students learn nothing about the others
+========================================================================
+Attack: Bob somehow knows everyone's grade except Alice's, and tries
+the 21 possible grades until the commitment matches.
+  without blinding: Alice's grade found = 14
+  with blinding:    Alice's grade found = None
+With the random f(0), C = [f(s)]G is a uniformly random point even if you
+know all the opened grades, so there's nothing to brute force.
+
+Simulator (like in lecture 1): someone with the trapdoor s makes the proof
+for Emma from public info only (C, 5, grade), without knowing f.
+  simulated proof == real proof? True
+  -> the proof is fully determined by (C, z, y), so it reveals nothing more
+     than the grade itself.
+
+========================================================================
+6. Why the toxic waste must be deleted
+========================================================================
+If s leaks, the teacher can 'prove' Bob got 20/20: accepted = True
+With only 2 of the 3 secrets (s1*s2): accepted = False
+
+========================================================================
+7. The real ZKP: 'my grade is >= 10' without revealing it
+========================================================================
+Students apply for an internship. The recruiter only gets the public
+commitment C and a proof that the student's grade is >= 10.
+  Alice  -> proof accepted: True  (1408 bytes, 1.92 s)
+  Bob    -> can't make an honest proof (grade < 10)
+  Chloe  -> proof accepted: True  (1408 bytes, 2.07 s)
+  David  -> proof accepted: True  (1408 bytes, 2.03 s)
+  Emma   -> proof accepted: True  (1408 bytes, 1.80 s)
+  Farid  -> proof accepted: True  (1408 bytes, 1.80 s)
+
+Bob (9/20) tries to cheat anyway:
+  hide 10 instead of 9 (with the real KZG proof)       accepted: False
+  hide the real 9 but give bits for 10                 accepted: False
+  hide the real 9, bit 0 = -1 (not a bit)              accepted: False
+
+What the recruiter sees for Alice and Farid (14 and 15):
+  Alice  Cy = (49267673201395254957..., ...)  B_0 = (10599410547674462616..., ...)
+  Farid  Cy = (21569659859558390613..., ...)  B_0 = (46498457092782658027..., ...)
+  -> random-looking points: Cy = y*G + rho*K is a Pedersen commitment,
+     perfectly hiding thanks to the random rho.
+
+Simulator: with the trapdoor s, a valid proof for Emma is made WITHOUT her grade:
+  simulated proof accepted: True
+  -> since proofs can be made without the grade, they can't leak it.
+     (and it's one more reason why s must be deleted)
+```
+
+Output of `python -m unittest -v` (end):
+
+```
+test_failing_grade (tests.test_kzg.TestPassProof.test_failing_grade) ... ok
+test_passing_grades (tests.test_kzg.TestPassProof.test_passing_grades) ... ok
+test_proof_bound_to_student (tests.test_kzg.TestPassProof.test_proof_bound_to_student) ... ok
+test_simulator (tests.test_kzg.TestPassProof.test_simulator) ... ok
+...
+----------------------------------------------------------------------
+Ran 15 tests in 21.606s
+
+OK
+```
+
+How to read the demo, section by section:
+
+| demo section | what it shows |
+|---|---|
+| 1 | the setup works: the SRS really is made of powers of the same secret `s` |
+| 2 | the whole class fits in one 64-byte commitment |
+| 3 | completeness of KZG: every honest opening is accepted |
+| 4 | binding: the teacher can't change a grade, and a proof can't be reused for another student |
+| 5 | hiding: the blinding value stops the brute force, and proofs leak nothing beyond the opened value |
+| 6 | why the setup secret must be destroyed, and why the 3-person ceremony helps |
+| 7 | **the main ZKP**: "grade ≥ 10" accepted for passing students, all of Bob's cheats rejected, nothing revealed |
+
 ## Files
 
 - `kzg/poly.py` – polynomials over F_r: evaluation, add/mul, division by `(x - z)`, Lagrange interpolation
@@ -170,6 +291,7 @@ Knowing `s` breaks everything: with `π = (C - [y]G) / (s - z)` the teacher can 
 - `kzg/passproof.py` – the "grade ≥ 10" zero-knowledge proof (hiding opening + bits + OR proofs)
 - `demo.py` – the whole scenario
 - `tests/test_kzg.py` – unit tests
+- `outputs/` – saved outputs of the demo and the tests
 
 I used `py_ecc` (Ethereum Foundation) for the elliptic curve and the pairing. Everything else is my code.
 
